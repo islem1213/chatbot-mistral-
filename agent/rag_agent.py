@@ -1,30 +1,42 @@
 import os
 from typing import Dict, Any, List
 from langchain_chroma import Chroma
-from langchain_community.embeddings import HuggingFaceEmbeddings
 from langchain_mistralai import ChatMistralAI
 from langchain_core.prompts import ChatPromptTemplate
+
+
+def load_embeddings(model_name: str):
+    """Return the embedding function used to query the Chroma index.
+
+    EMBEDDINGS_BACKEND=fastembed runs the same all-MiniLM-L6-v2 model through ONNX
+    (no PyTorch), which keeps memory low enough for small hosting instances.
+    The default ("hf") uses sentence-transformers, as when the index was built.
+    """
+    backend = os.getenv("EMBEDDINGS_BACKEND", "hf").lower()
+    if backend == "fastembed":
+        from langchain_community.embeddings import FastEmbedEmbeddings
+        return FastEmbedEmbeddings(model_name=model_name)
+    from langchain_community.embeddings import HuggingFaceEmbeddings
+    return HuggingFaceEmbeddings(model_name=model_name, model_kwargs={'device': 'cpu'})
+
 
 class MistralRAGAgent:
     def __init__(
         self,
         persist_directory: str = "chroma_db",
         embedding_model_name: str = "sentence-transformers/all-MiniLM-L6-v2",
-        llm_model: str = "mistral-large-latest"
+        llm_model: str = None
     ):
         self.persist_directory = persist_directory
         self.embedding_model_name = embedding_model_name
-        self.llm_model = llm_model
-        
+        self.llm_model = llm_model or os.getenv("MISTRAL_MODEL", "mistral-large-latest")
+
         # Verify MISTRAL_API_KEY
         if not os.getenv("MISTRAL_API_KEY"):
             print("WARNING: MISTRAL_API_KEY environment variable is not set. API calls will fail.")
-            
+
         print("Loading embedding model for retrieval...")
-        self.embeddings = HuggingFaceEmbeddings(
-            model_name=self.embedding_model_name,
-            model_kwargs={'device': 'cpu'}
-        )
+        self.embeddings = load_embeddings(self.embedding_model_name)
         
         if os.path.exists(self.persist_directory):
             print(f"Loading Chroma DB from {self.persist_directory}...")

@@ -1,0 +1,11 @@
+# Slim dependency set for hosting the Q&A app (vector RAG mode only).
+# Embeddings run through fastembed (ONNX) instead of sentence-transformers, so PyTorch
+# is not installed and the app fits in a 512 MB instance. Full stack: requirements.txt.
+gradio==6.33.0
+chromadb==1.5.9
+fastembed==0.9.1
+langchain-core==1.9.1
+langchain-community==0.4.2
+langchain-chroma==1.2.0
+langchain-mistralai==1.2.0
+python-dotenv==1.2.4

@@ -1,4 +1,8 @@
 import os
+import threading
+import time
+from collections import defaultdict, deque
+
 import gradio as gr
 from agent.rag_agent import MistralRAGAgent
 
@@ -6,7 +10,31 @@ from agent.rag_agent import MistralRAGAgent
 agent = None
 graph_agent = None
 
-MODES = ["RAG vectoriel", "GraphRAG", "Hybride (graphe + vectoriel)"]
+ALL_MODES = ["RAG vectoriel", "GraphRAG", "Hybride (graphe + vectoriel)"]
+# The GraphRAG modes need a built graph (python run.py graph-index); hide them otherwise.
+MODES = ALL_MODES if os.path.isdir("graph_store") else ALL_MODES[:1]
+
+# Guard rails for a public demo (each question costs Mistral API credits).
+MAX_QUESTION_CHARS = int(os.getenv("MAX_QUESTION_CHARS", 500))
+RATE_LIMIT_PER_IP = int(os.getenv("RATE_LIMIT_PER_IP", 0))  # 0 = disabled
+RATE_LIMIT_WINDOW_S = int(os.getenv("RATE_LIMIT_WINDOW_S", 3600))
+_hits = defaultdict(deque)
+_hits_lock = threading.Lock()
+
+
+def _rate_limited(request) -> bool:
+    if RATE_LIMIT_PER_IP <= 0 or request is None:
+        return False
+    ip = request.headers.get("x-forwarded-for", "").split(",")[0].strip() or getattr(request.client, "host", "?")
+    now = time.time()
+    with _hits_lock:
+        q = _hits[ip]
+        while q and now - q[0] > RATE_LIMIT_WINDOW_S:
+            q.popleft()
+        if len(q) >= RATE_LIMIT_PER_IP:
+            return True
+        q.append(now)
+    return False
 
 def get_agent():
     global agent
@@ -21,14 +49,19 @@ def get_graph_agent():
         graph_agent = GraphRAGAgent(persist_dir="graph_store", vector_agent=get_agent())
     return graph_agent
 
-def qa_predict(question: str, mode: str = MODES[0]):
+def qa_predict(question: str, mode: str = MODES[0], request: gr.Request = None):
     """
     Function invoked by Gradio. Resolves the question via the RAG agent
     and formats the outputs.
     """
     if not question.strip():
         return "Veuillez poser une question valide.", "Pas de sources."
-        
+    if len(question) > MAX_QUESTION_CHARS:
+        return f"Question trop longue (maximum {MAX_QUESTION_CHARS} caractères).", ""
+    if _rate_limited(request):
+        return ("Limite de questions atteinte pour cette démo publique. "
+                "Réessayez un peu plus tard."), ""
+
     if mode == MODES[0]:
         result = get_agent().query(question)
     else:
@@ -98,9 +131,11 @@ def launch_app(share=False):
     }
     """
     
-    with gr.Blocks(css=custom_css, title="Mistral AI Q&A Agent RAG") as demo:
+    with gr.Blocks(title="Mistral AI Q&A Agent RAG") as demo:
         with gr.Column(elem_id="title-container"):
-            gr.HTML("<h1>Mistral AI Q&A RAG Agent</h1><p>RAG vectoriel · GraphRAG (LlamaIndex) · Hybride</p>")
+            subtitle = ("RAG vectoriel · GraphRAG (LlamaIndex) · Hybride" if len(MODES) > 1
+                        else "RAG vectoriel · documentation et dépôts GitHub Mistral AI")
+            gr.HTML(f"<h1>Mistral AI Q&A RAG Agent</h1><p>{subtitle}</p>")
             
         with gr.Row():
             with gr.Column(scale=2):
@@ -114,6 +149,7 @@ def launch_app(share=False):
                     choices=MODES,
                     value=MODES[0],
                     label="Mode de recherche",
+                    visible=len(MODES) > 1,
                     info="GraphRAG : relie les entités (modèles, dépôts, SDK...) via le graphe de connaissances."
                 )
                 submit_btn = gr.Button("Rechercher & Répondre", elem_classes="orange-btn")
@@ -153,7 +189,13 @@ def launch_app(share=False):
             outputs=[answer_output, sources_output]
         )
         
-    demo.launch(server_name="127.0.0.1", server_port=7860, share=share)
+    demo.queue(default_concurrency_limit=int(os.getenv("CONCURRENCY_LIMIT", 2)))
+    demo.launch(
+        server_name=os.getenv("HOST", "127.0.0.1"),
+        server_port=int(os.getenv("PORT", 7860)),
+        share=share,
+        css=custom_css,
+    )
 
 if __name__ == "__main__":
     launch_app()

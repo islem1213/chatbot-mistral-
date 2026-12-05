@@ -114,6 +114,16 @@ Une visualisation interactive du graphe est générée dans `graph_store/knowled
 - Inspectez les documents ingérés pour vous assurer qu'ils sont pertinents et structurés.
 - Ajustez le modèle de génération Mistral dans `agent/rag_agent.py` si vous souhaitez tester d'autres variantes.
 
+## Déploiement (Render)
+
+`render.yaml` est un Blueprint Render (offre gratuite) qui sert l'application Gradio en mode **RAG vectoriel**, à partir de l'index `chroma_db/` versionné dans le dépôt.
+
+- `requirements-render.txt` : dépendances réduites. Les embeddings `all-MiniLM-L6-v2` passent par `fastembed` (ONNX, sans PyTorch) via `EMBEDDINGS_BACKEND=fastembed`. Les vecteurs sont identiques à ceux de `sentence-transformers` utilisés pour construire l'index, donc les résultats de recherche ne changent pas.
+- `MISTRAL_API_KEY` est à renseigner dans le tableau de bord Render, jamais dans le dépôt.
+- `MISTRAL_MODEL` (par défaut `mistral-large-latest`, `mistral-small-latest` en ligne) permet de limiter le coût.
+- Garde-fous de la démo publique : questions limitées à `MAX_QUESTION_CHARS` caractères et `RATE_LIMIT_PER_IP` questions par adresse IP et par `RATE_LIMIT_WINDOW_S` secondes.
+- Les modes GraphRAG et Hybride n'apparaissent que si `graph_store/` existe (`python run.py graph-index`).
+
 ## Plan d'implémentation
 
 Le plan détaillé se trouve dans `implementation_plan.md` et couvre :
